@@ -60,11 +60,11 @@ export function App() {
   const authHeaders = (token = session?.token): Record<string, string> =>
     token ? { Authorization: `Bearer ${token}` } : {}
 
-  async function loadCatalog(event?: FormEvent) {
+  async function loadCatalog(event?: FormEvent, filterValues = filters) {
     event?.preventDefault()
     setCatalogState('loading'); setCatalogError('')
     const query = new URLSearchParams()
-    Object.entries(filters).forEach(([key, value]) => { if (value.trim()) query.set(key, value.trim()) })
+    Object.entries(filterValues).forEach(([key, value]) => { if (value.trim()) query.set(key, value.trim()) })
     try {
       setVehicles(await request<Vehicle[]>(`/api/v1/catalog?${query.toString()}`))
       setCatalogState('idle')
@@ -73,6 +73,12 @@ export function App() {
     }
   }
   useEffect(() => { void loadCatalog() }, [])
+
+  function clearFilters() {
+    const emptyFilters = { brand: '', category: '', condition: '', minPrice: '', maxPrice: '' }
+    setFilters(emptyFilters)
+    void loadCatalog(undefined, emptyFilters)
+  }
 
   function saveSession(result: { token: string; role: string; displayName: string; email: string }) {
     const next = { token: result.token, role: result.role, displayName: result.displayName, email: result.email }
@@ -192,74 +198,129 @@ export function App() {
   function showVehicle(vehicle: Vehicle, interest = false) { setSelectedVehicle(vehicle); setInterestOpen(interest) }
   const authenticatedBuyer = session?.role === 'BUYER'
 
-  return <main>
-    <header className="hero">
-      <span className="eyebrow">SIVACon · demonstração</span>
-      <h1>Encontre sua próxima moto.</h1>
-      <p>Catálogo conectado à API e ao PostgreSQL local.</p>
-      <nav className="hero-actions" aria-label="Navegação">
-        <button className="admin-toggle" type="button" onClick={() => { setView(view === 'catalog' ? 'admin' : 'catalog'); if (view === 'catalog' && session && !authenticatedBuyer) void loadInventory() }}>
-          {view === 'admin' ? 'Voltar para vitrine' : 'Abrir estoque'}
-        </button>
-        <button className="admin-toggle" type="button" onClick={() => void openBuyerArea()}>{view === 'buyer' ? 'Voltar para vitrine' : 'Minha área'}</button>
-        {session && <button className="logout" type="button" onClick={logout}>Sair ({session.displayName})</button>}
+  return <main className="page-shell" id="inicio">
+    <header className="site-header">
+      <a className="brand" href="#inicio" aria-label="SIVACon, início">
+        <span className="brand-mark">S</span>
+        <span className="brand-name">SIVA<span>CON</span><small>MOTOS & EXPERIÊNCIAS</small></span>
+      </a>
+      <nav className="main-nav" aria-label="Navegação principal">
+        <button className={view === 'catalog' ? 'nav-link active' : 'nav-link'} type="button" onClick={() => setView('catalog')}>Vitrine</button>
+        <button className={view === 'buyer' ? 'nav-link active' : 'nav-link'} type="button" onClick={() => void openBuyerArea()}>Minha área</button>
+        <button className={view === 'admin' ? 'nav-link active' : 'nav-link'} type="button" onClick={() => { setView('admin'); if (session && !authenticatedBuyer) void loadInventory() }}>Estoque</button>
       </nav>
+      <div className="header-account">
+        {session
+          ? <><span className="account-name">{session.displayName}</span><button className="text-button" type="button" onClick={logout}>Sair</button></>
+          : <button className="account-link" type="button" onClick={() => void openBuyerArea()}>Entrar <span aria-hidden="true">↗</span></button>}
+      </div>
     </header>
 
-    {notice && <p className={`notice ${notice.type}`} role="status">{notice.text}<button type="button" className="notice-close" onClick={() => setNotice(null)}>×</button></p>}
+    {notice && <p className={`notice ${notice.type}`} role="status">{notice.text}<button type="button" className="notice-close" onClick={() => setNotice(null)} aria-label="Fechar aviso">×</button></p>}
 
-    {view === 'admin' ? <section className="admin-panel">
-      {!session || authenticatedBuyer ? <><h2>Acesso ao estoque</h2>
-        <form className="login-form" onSubmit={adminLogin}>
-          <label>E-mail<input name="email" type="email" required autoComplete="email" defaultValue="admin@example.com" /></label>
-          <label>Senha<input name="password" type="password" required autoComplete="current-password" defaultValue="password" /></label>
-          <button type="submit">Entrar</button>
-        </form>
-        {adminLoginError && <p className="notice error">{adminLoginError}</p>}
-      </> : <><div className="panel-heading"><div><h2>Estoque</h2><p className="muted">Sessão: {session.role}</p></div></div>
-        <form className="inventory-form" onSubmit={createInventory}>
-          <label>Marca<input name="brand" required maxLength={100} /></label><label>Modelo<input name="name" required maxLength={120} /></label>
-          <label>Motorização<input name="engine" maxLength={120} /></label><label>Categoria<input name="category" maxLength={80} /></label>
-          <label>Chassi<input name="chassis" required maxLength={80} /></label><label>Preço<input name="price" required type="number" min="0" step="0.01" /></label>
-          <label>Condição<select name="condition" defaultValue="NEW"><option value="NEW">Nova</option><option value="USED">Usada</option></select></label>
-          <label>Descrição<input name="description" maxLength={2000} /></label><button type="submit" disabled={inventorySaving}>{inventorySaving ? 'Cadastrando...' : 'Cadastrar unidade'}</button>
-        </form>
-        {inventoryError && <p className="notice error">{inventoryError}</p>}{inventoryLoading && <p className="notice">Carregando estoque...</p>}
-        <div className="inventory-list">{inventory.map(item => <article className="inventory-row" key={item.id}><div><strong>{item.brand} {item.name}</strong><small>Chassi: {item.chassis} · {item.status}</small></div><button type="button" onClick={() => void togglePublication(item)}>{item.published ? 'Retirar do catálogo' : 'Publicar'}</button></article>)}</div>
-      </>}
-    </section> : view === 'buyer' ? <section className="admin-panel">
-      {!session || !authenticatedBuyer ? <><h2>{buyerMode === 'register' ? 'Criar conta de comprador' : 'Entrar na minha área'}</h2>
-        <form className="login-form" onSubmit={buyerAuth}>
-          {buyerMode === 'register' && <label>Nome completo<input name="fullName" required maxLength={160} autoComplete="name" /></label>}
-          <label>E-mail<input name="email" type="email" required maxLength={254} autoComplete="email" /></label><label>Senha<input name="password" type="password" required minLength={8} autoComplete={buyerMode === 'register' ? 'new-password' : 'current-password'} /></label>
-          {buyerMode === 'register' && <label>Telefone<input name="phone" maxLength={32} autoComplete="tel" /></label>}<button type="submit">{buyerMode === 'register' ? 'Criar conta' : 'Entrar'}</button>
-        </form><button type="button" className="secondary" onClick={() => { setBuyerMode(buyerMode === 'login' ? 'register' : 'login'); setBuyerError('') }}>{buyerMode === 'login' ? 'Ainda não tenho conta' : 'Já tenho conta'}</button>
-        {buyerError && <p className="notice error">{buyerError}</p>}
-      </> : buyerLoading ? <p className="notice">Carregando sua área...</p> : buyerArea && <><div className="panel-heading"><div><h2>Olá, {buyerArea.profile.fullName}</h2><p className="muted">{buyerArea.profile.email}</p></div></div>
-        <h3>Atendimentos</h3>{buyerArea.interests.length ? <ul>{buyerArea.interests.map(item => <li key={item.id}>{item.brand} {item.name} · {item.stage}</li>)}</ul> : <p className="muted">Nenhum atendimento registrado.</p>}
-        <h3>Propostas</h3>{buyerArea.proposals.length ? <ul>{buyerArea.proposals.map(item => <li key={item.id}>{item.brand} {item.name} · {item.status} {item.negotiatedPrice != null && money(item.negotiatedPrice)}</li>)}</ul> : <p className="muted">Nenhuma proposta disponível.</p>}
-        <h3>Compras</h3>{buyerArea.purchases.length ? <ul>{buyerArea.purchases.map(item => <li key={item.id}>{item.brand} {item.name} · {item.status}</li>)}</ul> : <p className="muted">Nenhuma compra registrada.</p>}
-      </>}
-    </section> : <>
-      <section className="filters" aria-label="Filtros do catálogo"><form onSubmit={loadCatalog}>
-        <label>Marca<input value={filters.brand} onChange={e => setFilters({ ...filters, brand: e.target.value })} placeholder="Honda" /></label>
-        <label>Categoria<input value={filters.category} onChange={e => setFilters({ ...filters, category: e.target.value })} placeholder="Street" /></label>
-        <label>Condição<select value={filters.condition} onChange={e => setFilters({ ...filters, condition: e.target.value })}><option value="">Todas</option><option value="NEW">Nova</option><option value="USED">Usada</option></select></label>
-        <label>Preço mínimo<input type="number" min="0" value={filters.minPrice} onChange={e => setFilters({ ...filters, minPrice: e.target.value })} /></label>
-        <label>Preço máximo<input type="number" min="0" value={filters.maxPrice} onChange={e => setFilters({ ...filters, maxPrice: e.target.value })} /></label><button type="submit">Buscar motos</button>
-      </form></section>
-      {catalogState === 'error' && <p className="notice error">{catalogError}</p>}{catalogState === 'loading' && <p className="notice">Carregando catálogo...</p>}
-      {catalogState !== 'loading' && <section className="catalog">{vehicles.length === 0 ? <p className="notice">Nenhuma moto encontrada para estes filtros.</p> : vehicles.map(vehicle => <article className="card" key={vehicle.id}>
-        <div className="bike-placeholder" aria-hidden="true">🏍</div><div className="card-body"><span className="tag">{vehicle.condition === 'NEW' ? 'Nova' : 'Usada'}</span><h2>{vehicle.brand} {vehicle.name}</h2>
-          {(vehicle.engine || vehicle.category) && <small>{vehicle.engine} {vehicle.category && `· ${vehicle.category}`}</small>}<p>{vehicle.description || 'Consulte a equipe para mais detalhes.'}</p><strong>{money(vehicle.price)}</strong>
-          <span className={vehicle.available ? 'availability available' : 'availability'}>{vehicle.available ? 'Disponível' : 'Indisponível'}</span><button className="secondary" type="button" onClick={() => showVehicle(vehicle)}>Ver detalhes</button>
-        </div></article>)}</section>}
-    </>}
+    {view === 'catalog' ? <>
+      <section className="hero">
+        <div className="hero-copy">
+          <span className="eyebrow"><span className="eyebrow-dot" /> Sua próxima história começa aqui</span>
+          <h1>Liberdade tem<br /><span>duas rodas.</span></h1>
+          <p>Encontre a moto que combina com o seu caminho. Explore nosso catálogo e fale com quem entende do assunto.</p>
+          <a className="button-primary" href="#catalogo">Encontrar minha moto <span aria-hidden="true">↘</span></a>
+          <div className="hero-caption"><span className="caption-line" /> Feita para quem escolhe o próprio caminho</div>
+        </div>
+        <div className="hero-art" role="img" aria-label="Motocicleta clássica em uma estrada aberta">
+          <div className="hero-image-credit">IMAGEM ILUSTRATIVA · UNSPLASH</div>
+          <div className="hero-stamp"><span>O caminho</span><strong>é seu.</strong><i aria-hidden="true">↗</i></div>
+          <span className="hero-index">01 <span>/</span> VITRINE</span>
+        </div>
+        <div className="hero-bottom"><span>VITRINE SIVACON</span><span>DESCUBRA · COMPARE · ESCOLHA</span><a href="#catalogo" aria-label="Descer para o catálogo">↓</a></div>
+      </section>
+
+      <section className="catalog-section" id="catalogo">
+        <div className="section-heading">
+          <div><span className="section-kicker">A seleção</span><h2>Encontre a sua.</h2><p>Modelos disponíveis para o próximo destino.</p></div>
+          <div className="results-count"><span>{catalogState === 'idle' ? String(vehicles.length).padStart(2, '0') : '—'}</span><small>motos na vitrine</small></div>
+        </div>
+        <section className="filter-panel" aria-label="Filtros do catálogo">
+          <div className="filter-heading"><div><span className="filter-icon" aria-hidden="true">⌕</span><div><strong>Refine sua busca</strong><small>Encontre o modelo ideal para você</small></div></div><button className="clear-button" type="button" onClick={clearFilters}>Limpar filtros</button></div>
+          <form className="filter-form" onSubmit={loadCatalog}>
+            <label>Marca<input value={filters.brand} onChange={e => setFilters({ ...filters, brand: e.target.value })} placeholder="Ex.: Honda" /></label>
+            <label>Categoria<input value={filters.category} onChange={e => setFilters({ ...filters, category: e.target.value })} placeholder="Ex.: Street" /></label>
+            <label>Condição<select value={filters.condition} onChange={e => setFilters({ ...filters, condition: e.target.value })}><option value="">Todas</option><option value="NEW">Nova</option><option value="USED">Usada</option></select></label>
+            <label>Preço mínimo<input type="number" min="0" value={filters.minPrice} onChange={e => setFilters({ ...filters, minPrice: e.target.value })} placeholder="R$ 0" /></label>
+            <label>Preço máximo<input type="number" min="0" value={filters.maxPrice} onChange={e => setFilters({ ...filters, maxPrice: e.target.value })} placeholder="Sem limite" /></label>
+            <button className="search-button" type="submit" disabled={catalogState === 'loading'}>{catalogState === 'loading' ? 'Buscando...' : 'Buscar motos'} <span aria-hidden="true">→</span></button>
+          </form>
+        </section>
+
+        {catalogState === 'error' && <div className="empty-state error-state"><span className="empty-mark">!</span><h3>Não conseguimos carregar a vitrine.</h3><p>{catalogError}</p><button className="button-outline" type="button" onClick={() => void loadCatalog()}>Tentar novamente</button></div>}
+        {catalogState === 'loading' && <div className="loading-state"><span className="loader" />Buscando motos para você...</div>}
+        {catalogState === 'idle' && (vehicles.length === 0
+          ? <div className="empty-state"><span className="empty-mark">—</span><h3>Nenhuma moto por aqui.</h3><p>Tente ajustar os filtros ou veja todas as opções disponíveis.</p><button className="button-outline" type="button" onClick={clearFilters}>Limpar filtros</button></div>
+          : <div className="catalog-grid">{vehicles.map((vehicle, index) => <article className="vehicle-card" key={vehicle.id}>
+            <div className={`vehicle-visual vehicle-visual-${index % 3}`}>
+              <span className="vehicle-number">SIVA CON <span>/{String(index + 1).padStart(2, '0')}</span></span>
+              <span className="vehicle-emblem" aria-hidden="true">{vehicle.brand.slice(0, 1).toUpperCase()}</span>
+              <span className="condition-tag">{vehicle.condition === 'NEW' ? '0 km' : 'Seminova'}</span>
+              <span className="visual-caption">{vehicle.category || 'DUAS RODAS'}<span> · </span>{vehicle.engine || 'SUA PRÓXIMA VIAGEM'}</span>
+            </div>
+            <div className="vehicle-info">
+              <div className="vehicle-title"><div><span className="vehicle-brand">{vehicle.brand}</span><h3>{vehicle.name}</h3></div><span className={`availability-dot ${vehicle.available ? 'is-available' : ''}`} title={vehicle.available ? 'Disponível' : 'Indisponível'} /></div>
+              <div className="vehicle-meta">{vehicle.engine && <span>{vehicle.engine}</span>}{vehicle.category && <span>{vehicle.category}</span>}{vehicle.engine && vehicle.category && <span className="meta-divider">·</span>}</div>
+              <div className="vehicle-bottom"><div><small>A partir de</small><strong>{money(vehicle.price)}</strong></div><button className="details-button" type="button" onClick={() => showVehicle(vehicle)} aria-label={`Ver detalhes de ${vehicle.brand} ${vehicle.name}`}>Ver detalhes <span aria-hidden="true">↗</span></button></div>
+            </div>
+          </article>)}</div>)}
+      </section>
+      <section className="closing-banner"><div><span className="section-kicker">Na estrada com você</span><h2>A escolha é sua.<br />A conversa também.</h2></div><button className="banner-link" type="button" onClick={() => void openBuyerArea()}>Acesse sua área <span aria-hidden="true">↗</span></button></section>
+    </> : view === 'admin' ? <section className="workspace-section">
+      <div className="workspace-heading"><div><span className="section-kicker">SIVA CON · PAINEL INTERNO</span><h1>{session && !authenticatedBuyer ? 'Gestão de estoque' : 'Acesso ao estoque'}</h1><p>Cadastre unidades e gerencie o que aparece na vitrine.</p></div><span className="workspace-badge"><span /> Ambiente local</span></div>
+      <div className="admin-panel">
+        {!session || authenticatedBuyer ? <><div className="panel-intro"><span className="section-kicker">ACESSO RESTRITO</span><h2>Entre na sua conta</h2><p>Use seu acesso de equipe para continuar.</p></div>
+          <form className="login-form" onSubmit={adminLogin}>
+            <label>E-mail<input name="email" type="email" required autoComplete="email" placeholder="voce@empresa.com" /></label>
+            <label>Senha<input name="password" type="password" required autoComplete="current-password" placeholder="Sua senha" /></label>
+            <button className="search-button" type="submit">Entrar no estoque <span aria-hidden="true">→</span></button>
+          </form>
+          {adminLoginError && <p className="notice error">{adminLoginError}</p>}
+        </> : <><div className="panel-heading"><div><span className="section-kicker">INVENTÁRIO</span><h2>Unidades cadastradas</h2><p className="muted">Sessão: {session.role}</p></div><span className="inventory-count">{inventory.length} {inventory.length === 1 ? 'unidade' : 'unidades'}</span></div>
+          <form className="inventory-form" onSubmit={createInventory}>
+            <label>Marca<input name="brand" required maxLength={100} placeholder="Ex.: Honda" /></label><label>Modelo<input name="name" required maxLength={120} placeholder="Ex.: CG 160" /></label>
+            <label>Motorização<input name="engine" maxLength={120} placeholder="Ex.: 162,7 cc" /></label><label>Categoria<input name="category" maxLength={80} placeholder="Ex.: Street" /></label>
+            <label>Chassi<input name="chassis" required maxLength={80} placeholder="Identificação do chassi" /></label><label>Preço<input name="price" required type="number" min="0" step="0.01" placeholder="0,00" /></label>
+            <label>Condição<select name="condition" defaultValue="NEW"><option value="NEW">Nova</option><option value="USED">Usada</option></select></label>
+            <label className="wide-field">Descrição<input name="description" maxLength={2000} placeholder="Detalhes que ajudam a apresentar esta unidade" /></label>
+            <button className="search-button" type="submit" disabled={inventorySaving}>{inventorySaving ? 'Cadastrando...' : 'Cadastrar unidade'} <span aria-hidden="true">→</span></button>
+          </form>
+          {inventoryError && <p className="notice error">{inventoryError}</p>}{inventoryLoading && <div className="loading-state"><span className="loader" />Carregando estoque...</div>}
+          <div className="inventory-list">{inventory.map(item => <article className="inventory-row" key={item.id}><div className="inventory-initial">{item.brand.slice(0, 1).toUpperCase()}</div><div className="inventory-details"><strong>{item.brand} {item.name}</strong><small>Chassi: {item.chassis} <span>·</span> {item.status}</small></div><button className="button-outline" type="button" onClick={() => void togglePublication(item)}>{item.published ? 'Retirar da vitrine' : 'Publicar na vitrine'}</button></article>)}</div>
+        </>}
+      </div>
+    </section> : <section className="workspace-section buyer-workspace">
+      <div className="workspace-heading"><div><span className="section-kicker">SIVA CON · SUA JORNADA</span><h1>{session && authenticatedBuyer ? `Olá, ${buyerArea?.profile.fullName || session.displayName}.` : 'Sua próxima moto, mais perto.'}</h1><p>Acompanhe seus contatos e novidades em um só lugar.</p></div><span className="workspace-badge"><span /> Área do comprador</span></div>
+      <div className="admin-panel buyer-panel">
+        {!session || !authenticatedBuyer ? <><div className="panel-intro"><span className="section-kicker">{buyerMode === 'register' ? 'PRIMEIRO ACESSO' : 'BEM-VINDO DE VOLTA'}</span><h2>{buyerMode === 'register' ? 'Vamos começar.' : 'Entre na sua área.'}</h2><p>{buyerMode === 'register' ? 'Crie sua conta e acompanhe sua jornada com a SIVACon.' : 'Acompanhe seus atendimentos e propostas.'}</p></div>
+          <form className="login-form" onSubmit={buyerAuth}>
+            {buyerMode === 'register' && <label>Nome completo<input name="fullName" required maxLength={160} autoComplete="name" placeholder="Como podemos chamar você?" /></label>}
+            <label>E-mail<input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="voce@email.com" /></label><label>Senha<input name="password" type="password" required minLength={8} autoComplete={buyerMode === 'register' ? 'new-password' : 'current-password'} placeholder="Mínimo de 8 caracteres" /></label>
+            {buyerMode === 'register' && <label>Telefone <span className="optional-label">opcional</span><input name="phone" maxLength={32} autoComplete="tel" placeholder="(00) 00000-0000" /></label>}
+            <button className="search-button" type="submit">{buyerMode === 'register' ? 'Criar minha conta' : 'Entrar na minha área'} <span aria-hidden="true">→</span></button>
+          </form><button type="button" className="switch-auth" onClick={() => { setBuyerMode(buyerMode === 'login' ? 'register' : 'login'); setBuyerError('') }}>{buyerMode === 'login' ? 'Ainda não tem conta? Criar agora' : 'Já tem conta? Entrar'}</button>
+          {buyerError && <p className="notice error">{buyerError}</p>}
+        </> : buyerLoading ? <div className="loading-state"><span className="loader" />Carregando sua área...</div> : buyerArea && <><div className="panel-heading"><div><span className="section-kicker">SEU ESPAÇO</span><h2>É bom ter você por aqui.</h2><p className="muted">{buyerArea.profile.email}</p></div></div>
+          <div className="buyer-records">
+            <section className="record-card"><span className="record-index">01</span><div><h3>Atendimentos</h3><p>{buyerArea.interests.length ? 'Acompanhe os contatos sobre as motos que chamaram sua atenção.' : 'Quando demonstrar interesse em uma moto, seu atendimento aparece aqui.'}</p>{buyerArea.interests.length ? <ul>{buyerArea.interests.map(item => <li key={item.id}>{item.brand} {item.name}<span>{item.stage}</span></li>)}</ul> : <span className="record-empty">Nenhum atendimento registrado</span>}</div></section>
+            <section className="record-card"><span className="record-index">02</span><div><h3>Propostas</h3><p>Consulte as condições compartilhadas pela nossa equipe.</p>{buyerArea.proposals.length ? <ul>{buyerArea.proposals.map(item => <li key={item.id}>{item.brand} {item.name}<span>{item.status}{item.negotiatedPrice != null && ` · ${money(item.negotiatedPrice)}`}</span></li>)}</ul> : <span className="record-empty">Nenhuma proposta disponível</span>}</div></section>
+            <section className="record-card"><span className="record-index">03</span><div><h3>Compras</h3><p>Uma nova história sobre duas rodas começa aqui.</p>{buyerArea.purchases.length ? <ul>{buyerArea.purchases.map(item => <li key={item.id}>{item.brand} {item.name}<span>{item.status}</span></li>)}</ul> : <span className="record-empty">Nenhuma compra registrada</span>}</div></section>
+          </div>
+        </>}
+      </div>
+    </section>}
 
     {selectedVehicle && <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) { setSelectedVehicle(null); setInterestOpen(false) } }}>
       {interestOpen ? <form className="interest-modal" onSubmit={submitInterest} onMouseDown={e => e.stopPropagation()}><button className="close" type="button" onClick={() => { setSelectedVehicle(null); setInterestOpen(false) }} aria-label="Fechar">×</button>
-        <span className="tag">Interesse em {selectedVehicle.brand} {selectedVehicle.name}</span><h2>Como podemos falar com você?</h2><label>Nome<input name="name" required maxLength={160} /></label><label>E-mail<input name="email" type="email" required maxLength={254} /></label><label>Telefone<input name="phone" maxLength={32} /></label><label>Mensagem<textarea name="message" required maxLength={2000} defaultValue="Gostaria de saber mais sobre esta moto." /></label><button type="submit">Enviar interesse</button>
-      </form> : <section className="interest-modal" onMouseDown={e => e.stopPropagation()}><button className="close" type="button" onClick={() => setSelectedVehicle(null)} aria-label="Fechar">×</button><span className="tag">{selectedVehicle.brand} {selectedVehicle.name}</span><h2>Detalhes da moto</h2><p>{selectedVehicle.description || 'Consulte a equipe para mais detalhes.'}</p><p><strong>{money(selectedVehicle.price)}</strong></p><p className={selectedVehicle.available ? 'availability available' : 'availability'}>{selectedVehicle.available ? 'Disponível para interesse' : 'Indisponível no momento'}</p>{selectedVehicle.available && <button type="button" onClick={() => setInterestOpen(true)}>Tenho interesse</button>}</section>}
+        <span className="section-kicker">UM BOM COMEÇO</span><h2>Vamos conversar?</h2><p className="modal-description">Conte como podemos ajudar você com a {selectedVehicle.brand} {selectedVehicle.name}.</p><label>Nome<input name="name" required maxLength={160} autoComplete="name" placeholder="Seu nome" /></label><label>E-mail<input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="voce@email.com" /></label><label>Telefone<input name="phone" maxLength={32} autoComplete="tel" placeholder="(00) 00000-0000" /></label><label>Mensagem<textarea name="message" required maxLength={2000} defaultValue="Gostaria de saber mais sobre esta moto." /></label><button className="search-button" type="submit">Enviar meu interesse <span aria-hidden="true">→</span></button>
+      </form> : <section className="interest-modal detail-modal" onMouseDown={e => e.stopPropagation()}><button className="close" type="button" onClick={() => setSelectedVehicle(null)} aria-label="Fechar">×</button><span className="section-kicker">{selectedVehicle.brand} · {selectedVehicle.condition === 'NEW' ? '0 KM' : 'SEMINOVA'}</span><h2>{selectedVehicle.name}</h2><p className="modal-description">{selectedVehicle.description || 'Uma nova possibilidade para o seu caminho. Fale com nossa equipe para saber mais.'}</p><div className="detail-price"><small>Investimento</small><strong>{money(selectedVehicle.price)}</strong></div><p className={selectedVehicle.available ? 'availability available' : 'availability'}><span className={`availability-dot ${selectedVehicle.available ? 'is-available' : ''}`} />{selectedVehicle.available ? 'Disponível para interesse' : 'Indisponível no momento'}</p>{selectedVehicle.available && <button className="search-button" type="button" onClick={() => setInterestOpen(true)}>Tenho interesse <span aria-hidden="true">→</span></button>}</section>}
     </div>}
+
+    <footer className="site-footer"><a className="brand footer-brand" href="#inicio"><span className="brand-mark">S</span><span className="brand-name">SIVA<span>CON</span><small>MOTOS & EXPERIÊNCIAS</small></span></a><span>Uma nova história começa em cada caminho.</span><span>© SIVACon · Projeto acadêmico</span></footer>
   </main>
 }
